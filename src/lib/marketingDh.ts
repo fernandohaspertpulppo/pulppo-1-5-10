@@ -92,6 +92,8 @@ export interface AvisoMk {
     visitasSem: number; visitasSemAnt: number; visitas30: number; visitas90: number;
     /** el mismo embudo pero sólo con los leads de ese portal (y las visitas de esos compradores) */
     i24: Embudo; meliE: Embudo;
+    /** el embudo en cada ventana de `MarketingMk.ventanas` (selector de periodo de «Desempeño por nivel») */
+    vent?: VentanasAviso;
     ofertas: number;
     /** vistas del aviso en i24 contra el promedio del mercado (portals.inmuebles24.performance, ventana del portal) */
     vistasI24: number | null; vistasMercadoI24: number | null;
@@ -99,6 +101,10 @@ export interface AvisoMk {
     puntos: number | null; compite: boolean; tags: string[]; falta: string; precioVsZona: number | null;
     demanda: number | null; competencia: number | null;
 }
+/** ventanas (días) del selector de «Desempeño por nivel»: cada aviso trae su embudo en cada una (mismo orden) */
+export const VENTANAS_NIVEL = [7, 30, 60, 90, 182];
+/** embudo de un aviso en cada ventana de VENTANAS_NIVEL: vistas y, por portal, [leads, visitas] */
+export interface VentanasAviso { vistas: number[]; i24: Array<[number, number]>; meli: Array<[number, number]> }
 export interface Embudo { leadsSem: number; leadsSemAnt: number; leads30: number; visitasSem: number; visitasSemAnt: number; visitas30: number }
 export type Op = 'Todas' | 'Venta' | 'Renta';
 /** un cierre de la inmobiliaria (cualquier lado), con su fuente según la regla de /portales */
@@ -130,6 +136,8 @@ export interface PorNivelMk {
 }
 export interface MarketingMk {
     inmobiliaria: string; companyId: string; generado: string;
+    /** días de cada ventana del selector de «Desempeño por nivel» (= VENTANAS_NIVEL) */
+    ventanas?: number[];
     /** el scoring de avisos no terminó a tiempo (en frío): estrellas, rotación y trabadas salen sin puntaje */
     scoringPendiente?: boolean;
     semana: Semana; semanaAnt: Semana;
@@ -195,6 +203,7 @@ export async function marketingDe(companyId: string): Promise<MarketingMk> {
     // «semana anterior» = el mismo tramo 7 días antes, cortado a la misma hora (Ale: mismo periodo, no lunes–hoy)
     const L0 = inicioDiaMx(ahora, 6), Lm1 = inicioDiaMx(ahora, 13), finAnt = new Date(ahora.getTime() - 7 * DIA);
     const D30 = inicioDiaMx(ahora, 29), D90 = inicioDiaMx(ahora, 89);
+    const DV = VENTANAS_NIVEL.map((n) => inicioDiaMx(ahora, n - 1)), DMAX = DV[DV.length - 1];
 
     const props = await db.collection('properties').find({ 'company._id': { $in: comps }, 'status.last': 'published' }, { projection: {
         internalId: 1, type: 1, 'listing.operation': 1, 'listing.value': 1, 'listing.publishOnPortals': 1, 'address.neighborhood.name': 1, 'address.street': 1, 'address.city.name': 1, publishedAt: 1,
@@ -230,7 +239,7 @@ export async function marketingDe(companyId: string): Promise<MarketingMk> {
     // visitas que OCURRIERON en el periodo (startTime), una por persona y propiedad en cada ventana (mbComun)
     const visP = new Map<string, Array<{ t: Date; c: string }>>();
     const visSrc = new Map<string, Array<{ t: Date; k: string; c: string }>>();
-    for await (const v of db.collection('visits').find({ 'steps.property._id': { $in: ids }, 'status.last': { $in: VISITA_OK }, startTime: { $gte: D90 } },
+    for await (const v of db.collection('visits').find({ 'steps.property._id': { $in: ids }, 'status.last': { $in: VISITA_OK }, startTime: { $gte: DMAX } },
         { projection: { _id: 1, 'steps.property._id': 1, startTime: 1, 'contact._id': 1 } })) {
         if (!isDate(v.startTime)) continue;
         for (const pid of new Set(((v.steps as Document[]) ?? []).map((s) => String(dig(s, 'property', '_id'))))) {
@@ -243,7 +252,7 @@ export async function marketingDe(companyId: string): Promise<MarketingMk> {
     }
     // vistas fechadas (metrics type 'view'): las mismas que usa la tabla de propiedades de /mb
     const vistP = new Map<string, Date[]>();
-    for await (const m of db.collection('metrics').find({ type: 'view', property: { $in: ids }, createdAt: { $gte: D30 < Lm1 ? D30 : Lm1 } },
+    for await (const m of db.collection('metrics').find({ type: 'view', property: { $in: ids }, createdAt: { $gte: DMAX } },
         { projection: { property: 1, createdAt: 1 } })) {
         if (!isDate(m.createdAt)) continue;
         const pid = String(m.property);
@@ -307,6 +316,11 @@ export async function marketingDe(companyId: string): Promise<MarketingMk> {
             return { leadsSem: cuenta(l, L0, fin), leadsSemAnt: cuenta(l, Lm1, finAnt), leads30: cuenta(l, D30, fin),
                 visitasSem: cuentaU(v, L0, fin), visitasSemAnt: cuentaU(v, Lm1, finAnt), visitas30: cuentaU(v, D30, fin) };
         };
+        const porVentana = (canal: string): Array<[number, number]> => {
+            const l = (leadsSrc.get(pid) ?? []).filter((x) => x.k === canal).map((x) => x.t);
+            const v = (visSrc.get(pid) ?? []).filter((x) => x.k === canal);
+            return DV.map((a) => [cuenta(l, a, fin), cuentaU(v, a, fin)]);
+        };
         const sc = score.get(codigo);
         const perf = (i24.performance as Document) ?? {};
         const pinBy = [i24.pinnedBy].flat().filter(Boolean).map(String)[0];
@@ -328,6 +342,7 @@ export async function marketingDe(companyId: string): Promise<MarketingMk> {
             leadsSem: cuenta(L, L0, fin), leadsSemAnt: cuenta(L, Lm1, finAnt), leads30: cuenta(L, D30, fin), leads90: cuenta(L, D90, fin),
             visitasSem: cuentaU(V, L0, fin), visitasSemAnt: cuentaU(V, Lm1, finAnt), visitas30: cuentaU(V, D30, fin), visitas90: cuentaU(V, D90, fin),
             i24: embudo('i24'), meliE: embudo('meli'),
+            vent: { vistas: DV.map((a) => cuenta(W, a, fin)), i24: porVentana('i24'), meli: porVentana('meli') },
             // «No difundir en portales» (`listing.publishOnPortals: false`): decisión de la inmobiliaria, no una falla
             estado: dig(p, 'listing', 'publishOnPortals') === false ? noDifundida(p) : {
                 i24: estadoPortal(dig(p, 'portals', 'inmuebles24')), meli: estadoPortal(dig(p, 'portals', 'mercadolibre')),
@@ -451,7 +466,7 @@ export async function marketingDe(companyId: string): Promise<MarketingMk> {
     offline.sort((a, b) => a.portal.localeCompare(b.portal) || a.quien.localeCompare(b.quien) || (a.desde ?? '9').localeCompare(b.desde ?? '9'));
 
     return {
-        inmobiliaria: nombre, companyId, generado: ahora.toISOString(),
+        inmobiliaria: nombre, companyId, generado: ahora.toISOString(), ventanas: VENTANAS_NIVEL,
         semana: { desde: ymd(L0), hasta: ymd(ahora), enCurso: false },
         semanaAnt: { desde: ymd(Lm1), hasta: ymd(finAnt), enCurso: false }, resumen,
         asignacion: {

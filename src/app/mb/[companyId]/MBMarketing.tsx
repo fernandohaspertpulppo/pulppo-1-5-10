@@ -168,24 +168,42 @@ function RecapAnuncios({ fa, f, setF }: { fa: AvisoMk[]; f: FiltrosMk; setF: (c:
 }
 
 /** suma el embudo de un nivel (i24 con leads de i24, MeLi con leads de MeLi), con los anuncios ya filtrados */
-function nivelDe(xs: AvisoMk[], nivel: string, e: 'i24' | 'meliE'): PorNivelMk {
+/** suma el embudo de un nivel (i24 con leads de i24, MeLi con leads de MeLi), con los anuncios ya filtrados.
+ *  `w` = índice de la ventana elegida en el selector de periodo; los campos «30» traen esa ventana
+ *  (si el caché todavía no trae `vent`, se queda en 30 días). */
+function nivelDe(xs: AvisoMk[], nivel: string, e: 'i24' | 'meliE', w: number): PorNivelMk {
     const s = (k: (a: AvisoMk) => number) => xs.reduce((t, a) => t + k(a), 0);
-    const meli = e === 'meliE';
+    const meli = e === 'meliE', pk = meli ? 'meli' : 'i24';
     return { nivel, avisos: xs.length,
-        vistasSem: meli ? null : s((a) => a.vistasSem), vistasSemAnt: meli ? null : s((a) => a.vistasSemAnt), vistas30: meli ? null : s((a) => a.vistas30),
-        leadsSem: s((a) => a[e].leadsSem), leadsSemAnt: s((a) => a[e].leadsSemAnt), leads30: s((a) => a[e].leads30),
-        visitasSem: s((a) => a[e].visitasSem), visitasSemAnt: s((a) => a[e].visitasSemAnt), visitas30: s((a) => a[e].visitas30) };
+        vistasSem: meli ? null : s((a) => a.vistasSem), vistasSemAnt: meli ? null : s((a) => a.vistasSemAnt),
+        vistas30: meli ? null : s((a) => a.vent?.vistas[w] ?? a.vistas30),
+        leadsSem: s((a) => a[e].leadsSem), leadsSemAnt: s((a) => a[e].leadsSemAnt), leads30: s((a) => a.vent?.[pk][w]?.[0] ?? a[e].leads30),
+        visitasSem: s((a) => a[e].visitasSem), visitasSemAnt: s((a) => a[e].visitasSemAnt), visitas30: s((a) => a.vent?.[pk][w]?.[1] ?? a[e].visitas30) };
+}
+const lblDias = (n: number) => (n === 182 ? '6 meses' : `${n} días`);
+/** selector de periodo de «Desempeño por nivel» (Ale, dic-2026): mueve la tabla, el L/L y los embudos */
+function SelPeriodo({ ops, v, on }: { ops: number[]; v: number; on: (n: number) => void }) {
+    return (
+        <span style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+            <span style={{ fontSize: 10, textTransform: 'uppercase', letterSpacing: .8, color: GRY, fontWeight: 700, marginRight: 2 }}>Periodo</span>
+            {ops.map((x) => (
+                <button key={x} type="button" onClick={() => on(x)} style={{ padding: '4px 10px', fontSize: 11.5, border: `1px solid ${v === x ? BLK : LGT}`, borderRadius: R, cursor: 'pointer', fontFamily: 'inherit', background: v === x ? BLK : '#fff', color: v === x ? '#fff' : '#555' }}>
+                    {lblDias(x)}
+                </button>
+            ))}
+        </span>
+    );
 }
 
 /** «Cómo viene» (Joshua): de un vistazo, por medio y nivel, L/L y la conversión vistas → leads → visitas */
-function ComoViene({ i24, meli }: { i24: PorNivelMk[]; meli: PorNivelMk[] }) {
+function ComoViene({ i24, meli, dias }: { i24: PorNivelMk[]; meli: PorNivelMk[]; dias: number }) {
     const filas = [...i24.map((x) => ({ medio: x.nivel === NIVEL_PREMIER ? 'Inmuebles24 · Premier' : 'Inmuebles24', ...x })),
         ...meli.map((x) => ({ medio: 'MercadoLibre', ...x, nivel: MELI_LBL[x.nivel] ?? x.nivel }))];
     if (!filas.length) return null;
     const pct = (a: number, b: number) => (b ? `${((100 * a) / b).toFixed(a && (100 * a) / b < 10 ? 1 : 0)}%` : '—');
     return (
         <div style={{ overflowX: 'auto', marginBottom: 16 }}>
-            <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>Cómo viene cada nivel <span style={{ ...sub, fontWeight: 400 }}>· últimos 30 días de los anuncios que HOY están en cada nivel; ▲▼ = leads de los últimos 7 días contra los 7 anteriores</span></div>
+            <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>Cómo viene cada nivel <span style={{ ...sub, fontWeight: 400 }}>· últimos {lblDias(dias)} de los anuncios que HOY están en cada nivel; ▲▼ = leads de los últimos 7 días contra los 7 anteriores</span></div>
             <table style={{ borderCollapse: 'collapse', minWidth: 760, width: '100%' }}>
                 <thead><tr>{['Medio', 'Nivel', 'Anuncios', 'Vistas', 'Leads', 'Leads / anuncio', 'Vista → lead', 'Lead → visita', 'Visitas', 'Leads 7 d'].map((h, i) => <th key={h} style={{ ...th, cursor: 'default', textAlign: i > 1 ? 'right' : 'left' }}>{h}</th>)}</tr></thead>
                 <tbody>{filas.map((x) => (
@@ -203,7 +221,7 @@ function ComoViene({ i24, meli }: { i24: PorNivelMk[]; meli: PorNivelMk[] }) {
                     </tr>))}
                 </tbody>
             </table>
-            <div style={{ ...sub, marginTop: 4 }}>«Leads / anuncio» es la foto de hoy: los leads de 30 días de los anuncios que hoy están en el nivel, entre esos anuncios. El L/L de abajo es otra cuenta: cada lead en el nivel que tenía el aviso el día que llegó, entre los avisos que hubo en promedio (Premier arrancó el 22-oct). MercadoLibre no reporta vistas. Visitas = las que ocurrieron en el periodo (una por persona y propiedad) de compradores que llegaron por ese medio.</div>
+            <div style={{ ...sub, marginTop: 4 }}>«Leads / anuncio» es la foto de hoy: los leads de {lblDias(dias)} de los anuncios que hoy están en el nivel, entre esos anuncios. El L/L de abajo es otra cuenta: cada lead en el nivel que tenía el aviso el día que llegó, entre los avisos que hubo en promedio (Premier arrancó el 22-oct). MercadoLibre no reporta vistas. Visitas = las que ocurrieron en el periodo (una por persona y propiedad) de compradores que llegaron por ese medio.</div>
         </div>
     );
 }
@@ -229,7 +247,7 @@ function Distribucion({ partes }: { partes: Array<{ k: string; n: number; color:
 }
 
 /** Desempeño de un nivel: Vistas → Leads → Visitas con barras comparables entre niveles */
-function NivelEmbudo({ x, max, color }: { x: PorNivelMk; max: { v: number; l: number; s: number }; color?: string }) {
+function NivelEmbudo({ x, max, color, dias }: { x: PorNivelMk; max: { v: number; l: number; s: number }; color?: string; dias: number }) {
     const filas: Array<[string, number, number, number, number, number]> = [
         ...(x.vistas30 != null ? [['Vistas', x.vistasSem ?? 0, x.vistasSemAnt ?? 0, x.vistas30, max.v, 0] as [string, number, number, number, number, number]] : []),
         ['Leads', x.leadsSem, x.leadsSemAnt, x.leads30, max.l, 1],
@@ -246,7 +264,7 @@ function NivelEmbudo({ x, max, color }: { x: PorNivelMk; max: { v: number; l: nu
                     <span style={{ flex: 1, background: LGT, height: 10, position: 'relative' }}>
                         <span style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${m ? (100 * d30) / m : 0}%`, background: [GRY, SEA, BLK][i] }} />
                     </span>
-                    <span style={{ width: 120, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}><b>{f0(d30)}</b> <span style={sub}>30 d</span></span>
+                    <span style={{ width: 120, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}><b>{f0(d30)}</b> <span style={sub}>{dias === 182 ? '6 m' : `${dias} d`}</span></span>
                     <span style={{ width: 92, textAlign: 'right' }}><span style={sub}>7 d {f0(sem)}</span><Delta a={sem} b={ant} /></span>
                 </div>
             ))}
@@ -297,6 +315,7 @@ function Vista({ d, interno }: { d: MarketingMk; interno: boolean }) {
     const verFuera = (portal: string) => { setFiltroOff(portal); setTimeout(() => document.getElementById('no-se-muestra')?.scrollIntoView({ behavior: 'smooth' }), 50); };
     // motivo de cada anuncio que no se muestra, para decirlo en la misma celda de «Tus anuncios»
     const motivoDe = useMemo(() => new Map(d.offline.map((x) => [`${x.codigo}|${x.portal}`, x])), [d.offline]);
+    const [diasNivel, setDiasNivel] = useState(30);   // periodo de «Desempeño por nivel»
     const [leadsDe, setLeadsDe] = useState<{ codigo: string; dias: number; portal?: string } | null>(null);
     const verNivel = (nivel: string) => { setF({ nivel: f.nivel === nivel ? '' : nivel }); setTimeout(() => document.getElementById('top-anuncios')?.scrollIntoView({ behavior: 'smooth' }), 50); };
     const porCodigo = useMemo(() => new Map(d.avisos.map((a) => [a.codigo, a])), [d.avisos]);
@@ -340,8 +359,10 @@ function Vista({ d, interno }: { d: MarketingMk; interno: boolean }) {
     const niv = <T extends { nivel: string }>() => ({ label: 'Nivel', v: (r: T) => r.nivel });
 
     // desempeño por nivel, recalculado con los filtros (i24: leads de i24; MeLi: leads de MeLi)
-    const nivelesI24 = NIVELES_UI.filter((n) => n !== 'Offline' && n !== 'Sin aviso').map((n) => nivelDe(fa.filter((a) => a.nivel === n), n, 'i24')).filter((x) => x.avisos);
-    const nivelesMeli = MELI_ORDEN.filter((n) => n !== 'offline' && n !== 'sin aviso').map((n) => nivelDe(fa.filter((a) => a.meli === n), n, 'meliE')).filter((x) => x.avisos);
+    const ventanas = d.ventanas ?? [30];
+    const wN = Math.max(0, ventanas.indexOf(diasNivel)), diasN = ventanas[wN];
+    const nivelesI24 = NIVELES_UI.filter((n) => n !== 'Offline' && n !== 'Sin aviso').map((n) => nivelDe(fa.filter((a) => a.nivel === n), n, 'i24', wN)).filter((x) => x.avisos);
+    const nivelesMeli = MELI_ORDEN.filter((n) => n !== 'offline' && n !== 'sin aviso').map((n) => nivelDe(fa.filter((a) => a.meli === n), n, 'meliE', wN)).filter((x) => x.avisos);
     const maxDe = (xs: PorNivelMk[]) => ({ v: Math.max(1, ...xs.map((x) => x.vistas30 ?? 0)), l: Math.max(1, ...xs.map((x) => x.leads30)), s: Math.max(1, ...xs.map((x) => x.visitas30)) });
     const rotarAuto = enF(d.rotar).filter((x) => !x.manual), rotarManual = enF(d.rotar).filter((x) => x.manual);
     const conv = (a: { leads30: number; visitas30: number }) => (a.leads30 ? Math.round((100 * a.visitas30) / a.leads30) : null);
@@ -483,18 +504,19 @@ function Vista({ d, interno }: { d: MarketingMk; interno: boolean }) {
             </>)}
         </Seccion>
 
-        <Seccion n={4} titulo="Desempeño por nivel" nota="Arriba, cómo viene cada nivel y medio de un vistazo. Luego vistas → leads → visitas de cada nivel en los últimos 30 días (las barras se comparan entre niveles) y los últimos 7 días contra los 7 anteriores (▲▼). En los niveles de Inmuebles24 cuentan sólo los leads que llegaron por Inmuebles24 (y las visitas de esos compradores); en los de MercadoLibre, sólo los de MercadoLibre. MercadoLibre no reporta vistas.">
-            <ComoViene i24={nivelesI24} meli={nivelesMeli} />
+        <Seccion n={4} titulo="Desempeño por nivel" nota="Elige el periodo y se mueve toda la sección. Arriba, cómo viene cada nivel y medio de un vistazo. Luego vistas → leads → visitas de cada nivel en el periodo (las barras se comparan entre niveles) y los últimos 7 días contra los 7 anteriores (▲▼). En los niveles de Inmuebles24 cuentan sólo los leads que llegaron por Inmuebles24 (y las visitas de esos compradores); en los de MercadoLibre, sólo los de MercadoLibre. MercadoLibre no reporta vistas.">
+            <div style={{ margin: '0 0 12px' }}><SelPeriodo ops={ventanas} v={diasN} on={setDiasNivel} /></div>
+            <ComoViene i24={nivelesI24} meli={nivelesMeli} dias={diasN} />
             {activo && (f.nivel || f.meli || f.tipo || f.asesor || f.solo1510) && <div style={{ ...sub, margin: '10px 0 -4px' }}>La serie L/L de abajo sólo responde a Venta / Renta (se arma con el historial diario de cada nivel).</div>}
-            <LLPanel ll={d.ll} op={f.op} hoy={Object.fromEntries(nivelesI24.map((x) => [x.nivel, x.avisos]))} />
-            <div style={{ fontSize: 12, fontWeight: 700, margin: '18px 0 6px' }}>Inmuebles24 · embudo de 30 días <span style={{ ...sub, fontWeight: 400 }}>· leads de Inmuebles24 de los anuncios que hoy están en cada nivel</span></div>
+            <LLPanel ll={d.ll} op={f.op} hoy={Object.fromEntries(nivelesI24.map((x) => [x.nivel, x.avisos]))} dias={diasN} />
+            <div style={{ fontSize: 12, fontWeight: 700, margin: '18px 0 6px' }}>Inmuebles24 · embudo de {lblDias(diasN)} <span style={{ ...sub, fontWeight: 400 }}>· leads de Inmuebles24 de los anuncios que hoy están en cada nivel</span></div>
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                {nivelesI24.map((x) => <NivelEmbudo key={x.nivel} x={x} max={maxDe(nivelesI24)} color={COLOR_I24[x.nivel.replace(/ zona demand$/, '')]} />)}
+                {nivelesI24.map((x) => <NivelEmbudo key={x.nivel} x={x} max={maxDe(nivelesI24)} color={COLOR_I24[x.nivel.replace(/ zona demand$/, '')]} dias={diasN} />)}
                 {!nivelesI24.length && <span style={sub}>Sin anuncios en este filtro.</span>}
             </div>
             <div style={{ fontSize: 12, fontWeight: 700, margin: '16px 0 6px' }}>MercadoLibre <span style={{ ...sub, fontWeight: 400 }}>· leads de MercadoLibre</span></div>
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                {nivelesMeli.map((x) => <NivelEmbudo key={x.nivel} x={{ ...x, nivel: MELI_LBL[x.nivel] ?? x.nivel }} max={maxDe(nivelesMeli)} color={COLOR_MELI[x.nivel]} />)}
+                {nivelesMeli.map((x) => <NivelEmbudo key={x.nivel} x={{ ...x, nivel: MELI_LBL[x.nivel] ?? x.nivel }} max={maxDe(nivelesMeli)} color={COLOR_MELI[x.nivel]} dias={diasN} />)}
                 {!nivelesMeli.length && <span style={sub}>Sin anuncios en este filtro.</span>}
             </div>
         </Seccion>
@@ -812,8 +834,7 @@ const COLOR_LL: Record<string, { c: string; dash?: string }> = {
     'Súper destacado': { c: YEL }, 'Súper destacado zona demand': { c: '#C79A00', dash: '5 3' },
     Destacado: { c: SEA }, 'Destacado zona demand': { c: SEA, dash: '5 3' }, Simple: { c: BLK },
 };
-function LLPanel({ ll, op, hoy }: { ll: LLMk; op: Op; hoy: Record<string, number> }) {
-    const [dias, setDias] = useState(30);
+function LLPanel({ ll, op, hoy, dias }: { ll: LLMk; op: Op; hoy: Record<string, number>; dias: number }) {
     const niveles = Object.keys(COLOR_LL).filter((n) => ll.series.some((s) => s.nivel === n));
     const suma = (n: string, k: 'avisoDias' | 'leads', a: number, b: number) =>
         ll.series.filter((s) => s.nivel === n && (op === 'Todas' || s.op === op)).reduce((t, s) => t + s[k].slice(a, b).reduce((x, y) => x + y, 0), 0);
@@ -838,13 +859,7 @@ function LLPanel({ ll, op, hoy }: { ll: LLMk; op: Op; hoy: Record<string, number
         <div style={{ border: `1px solid ${LGT}`, borderRadius: R, padding: '12px 14px', marginBottom: 6 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', alignItems: 'baseline' }}>
                 <div style={{ fontSize: 13, fontWeight: 700 }}>L/L por nivel en Inmuebles24 <span style={{ ...sub, fontWeight: 400 }}>· leads sobre listing{op !== 'Todas' ? ` · ${op.toLowerCase()}` : ''}</span></div>
-                <span style={{ display: 'flex', gap: 6 }}>
-                    {[7, 30, 60, 90, 182].map((x) => (
-                        <button key={x} type="button" onClick={() => setDias(x)} style={{ padding: '4px 10px', fontSize: 11.5, border: `1px solid ${dias === x ? BLK : LGT}`, borderRadius: R, cursor: 'pointer', fontFamily: 'inherit', background: dias === x ? BLK : '#fff', color: dias === x ? '#fff' : '#555' }}>
-                            {x === 182 ? '6 meses' : `${x} días`}
-                        </button>
-                    ))}
-                </span>
+                <span style={sub}>{lblDias(dias)}</span>
             </div>
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', margin: '10px 0 12px' }}>
                 {filas.map((x) => (
