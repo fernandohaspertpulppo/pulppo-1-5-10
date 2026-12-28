@@ -101,6 +101,9 @@ export async function consultasDe(companyId: string, desde: Date, hasta: Date, d
     const busq = [...new Set(leads.map((l) => l.search).filter((x): x is ObjectId => x instanceof ObjectId).map(String))].map((x) => new ObjectId(x));
     const conv = new Map<string, number[]>(), visitas = new Map<string, number[]>(), ofertas = new Map<string, number[]>();
     const etapa = new Map<string, { st: string; motivo: string }>(), nivel = new Map<string, string>();
+    // la foto de la propiedad en el lead a veces viene sin internalId (≈1 de cada 100 en DH): el código sale de la propiedad;
+    // si no, todas caían juntas en una sola fila «Sin propiedad» con la dirección de la primera (dic-2026)
+    const codigoProp = new Map<string, string>();
     const push = (m: Map<string, number[]>, k: string, t: number) => (m.get(k) ?? m.set(k, []).get(k)!).push(t);
     await Promise.all([
         // conversación real (regla de /portales), decidida EN MONGO
@@ -131,8 +134,10 @@ export async function consultasDe(companyId: string, desde: Date, hasta: Date, d
                 etapa.set(String(b._id), { st: s(dig(b, 'status', 'last')), motivo: s(dig(b, 'status', 'reasonToFinish')) });
         }),
         ...lotes(props).map(async (ps) => {
-            for await (const p of db.collection('properties').find({ _id: { $in: ps } }, { projection: { 'portals.inmuebles24.type': 1, 'portals.inmuebles24.company': 1 } }))
+            for await (const p of db.collection('properties').find({ _id: { $in: ps } }, { projection: { internalId: 1, 'portals.inmuebles24.type': 1, 'portals.inmuebles24.company': 1 } })) {
                 nivel.set(String(p._id), nivelDe(dig(p, 'portals', 'inmuebles24', 'type'), dig(p, 'portals', 'inmuebles24', 'company')));
+                if (p.internalId) codigoProp.set(String(p._id), String(p.internalId));
+            }
         }),
     ]);
 
@@ -153,7 +158,7 @@ export async function consultasDe(companyId: string, desde: Date, hasta: Date, d
             medio: MEDIO[canalContacto({ medium: l.medium, message: l.message })],
             operacion: op === 'rent' ? 'Renta' : 'Venta',
             aviso: avisoDeLead(classifySource(s(l.source)), s(l.campaign), dig(l, 'propertyPublishPortals', 'portals', 'inmuebles24', 'company')),
-            codigo: s(dig(l, 'property', 'internalId')) || null, tipo: s(dig(l, 'property', 'type')) || null,
+            codigo: s(dig(l, 'property', 'internalId')) || codigoProp.get(pid) || null, tipo: s(dig(l, 'property', 'type')) || null,
             calle: s(dig(l, 'property', 'address', 'street')) || null, colonia: s(dig(l, 'property', 'address', 'neighborhood', 'name')) || null,
             precio: typeof dig(l, 'property', 'listing', 'value') === 'number' ? dig(l, 'property', 'listing', 'value') as number : null,
             nivel: nivel.get(pid) ?? null,

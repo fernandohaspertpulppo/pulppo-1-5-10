@@ -24,7 +24,7 @@
 // 🔴 SIN costos ni CPL: esa lectura es interna de Pulppo y Ale no la quiere en esta pestaña.
 import { ObjectId, type Document } from 'mongodb';
 import { getDb } from './data';
-import { claveLead, esSpamLead, inicioDiaMx, leadsUnicos, VISITA_OK } from './mbComun';
+import { agentesDemoDe, claveLead, esLeadDemo, esSpamLead, inicioDiaMx, leadsUnicos, VISITA_OK } from './mbComun';
 import { cierresMb, grupoDe } from './desempenoMb';
 import { fichaToken } from './token';
 import { datosDe, type Aviso } from './portales/avisos';
@@ -618,10 +618,11 @@ async function serieLL(db: Awaited<ReturnType<typeof getDb>>, idsInmo: string[],
     const nivelEnT = (pid: string, tt: number) => { let r: string | null = null; for (const e of nivelHist.get(pid) ?? []) { if (e.t > tt) break; r = e.nivel; } return r; };
     const ids = props.map((p) => p._id);
     const vistos = new Set<string>();
+    const demo = await agentesDemoDe(db);
     for (let i = 0; i < ids.length; i += 500) {
         for (const l of await db.collection('leads').find({ 'property._id': { $in: ids.slice(i, i + 500) }, createdAt: { $gte: new Date(D0.getTime() - 400 * DIA) } },
-            { projection: { 'contact._id': 1, 'property._id': 1, createdAt: 1, source: 1, campaign: 1, 'propertyPublishPortals.portals.inmuebles24.company': 1 } }).sort({ createdAt: 1 }).toArray()) {
-            if (!isDate(l.createdAt) || esSpamLead(l)) continue;
+            { projection: { 'contact._id': 1, 'property._id': 1, createdAt: 1, source: 1, campaign: 1, 'agent._id': 1, 'propertyPublishPortals.portals.inmuebles24.company': 1 } }).sort({ createdAt: 1 }).toArray()) {
+            if (!isDate(l.createdAt) || esSpamLead(l) || esLeadDemo(l, demo)) continue;
             const k = claveLead(l);
             if (vistos.has(k)) continue;
             vistos.add(k);

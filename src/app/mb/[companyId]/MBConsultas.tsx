@@ -396,10 +396,10 @@ export default function MBConsultas({ companyId }: { companyId: string }) {
                             { h: 'Propiedad', v: (r) => r.k, render: (r) => { const l = r.xs[0]; return (
                                 <div style={{ minWidth: 170 }}>
                                     {link(r.k, () => { cambia({ q: r.k }); verLista(); })}<OpTag op={l?.operacion} /> <span style={sub}>{l?.tipo}</span>
-                                    <div style={{ fontSize: 11.5 }}>{[l?.calle, l?.colonia].filter(Boolean).join(', ')}</div>
+                                    {r.k === 'Sin propiedad' ? <div style={sub}>Leads sin propiedad ligada</div> : <div style={{ fontSize: 11.5 }}>{[l?.calle, l?.colonia].filter(Boolean).join(', ')}</div>}
                                     <div style={sub}>{[...new Set(r.xs.map((x) => x.asesor))].join(' / ')}</div>
                                 </div>); } },
-                            { h: 'Precio', num: true, v: (r) => r.xs[0]?.precio ?? null, render: (r) => (r.xs[0]?.precio != null ? `$${f0(Math.round(r.xs[0].precio!))}` : '—') },
+                            { h: 'Precio', num: true, v: (r) => r.xs[0]?.precio ?? null, render: (r) => (r.k !== 'Sin propiedad' && r.xs[0]?.precio != null ? `$${f0(Math.round(r.xs[0].precio!))}` : '—') },
                             ...colsBase('').slice(1, 2),
                             { h: 'Nivel i24 hoy', v: (r) => r.xs[0]?.nivel ?? null },
                             ...colsBase('').slice(3),

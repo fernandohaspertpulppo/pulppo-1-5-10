@@ -31,7 +31,7 @@ export async function GET(req: NextRequest) {
     const desde = fecha(sp.get('desde')) ?? inicioDiaMx(new Date(ahora), 29);
     const dias = Math.round((finDia - desde.getTime()) / 86400000);
     if (desde >= hasta || dias > 400) return NextResponse.json({ error: 'Periodo inválido (máximo 400 días)' }, { status: 400 });
-    const key = `${company}|${desde.toISOString()}|${hasta0 ? hasta.toISOString() : 'hoy'}`;
+    const key = `v2|${company}|${desde.toISOString()}|${hasta0 ? hasta.toISOString() : 'hoy'}`;
     const hit = cache.get(key);
     if (hit && ahora - hit.t < CACHE_MS && sp.get('refresh') !== '1') return NextResponse.json(hit.d, { headers: { 'Cache-Control': 'private, no-store' } });
     try {

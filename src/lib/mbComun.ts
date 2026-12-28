@@ -33,17 +33,33 @@ export const periodoAnterior = (desde: Date, hasta: Date, dias: number) =>
     ({ desde: new Date(desde.getTime() - dias * DIA_MS), hasta: new Date(hasta.getTime() - dias * DIA_MS) });
 /** spam de bots (regla de /portales): no cuenta en ningún lado */
 export const esSpamLead = (l: Document) => String(l.source ?? '').trim().toLowerCase() === 'formulario de contacto';
+/** Cuentas de prueba de Pulppo (Inmobiliaria Demo: luis@, Claudio de tech…). Dic-2026: el WhatsApp de esas cuentas crea
+ *  un «lead» cada vez que en un chat interno alguien escribe un código de propiedad («de la DAS-715 ya tenemos
+ *  materiales…»), y salían como asesores en Consultas de DH. No son leads: se sacan de todo /mb. */
+const COMPANY_DEMO = new ObjectId('6318187c85c9c01ba7b3dd57');
+let agentesDemo: { t: number; p: Promise<Set<string>> } | null = null;
+export function agentesDemoDe(db: Db): Promise<Set<string>> {
+    if (!agentesDemo || Date.now() - agentesDemo.t > 6 * 3600_000) agentesDemo = { t: Date.now(), p: db.collection('agents')
+        .find({ 'company._id': COMPANY_DEMO }, { projection: { _id: 1 } }).toArray().then((xs) => new Set(xs.map((a) => String(a._id))))
+        .catch(() => new Set<string>()) };
+    return agentesDemo.p;
+}
+export const esLeadDemo = (l: Document, demo: Set<string>) => {
+    const a = (l.agent as Document | undefined)?._id;
+    return a != null && demo.has(String(a));
+};
 
 /** LEADS ÚNICOS de la inmobiliaria creados en [desde, hasta): la primera vez que esa persona escribió sobre esa
  *  propiedad, mirando `historiaDias` hacia atrás. Trae siempre createdAt, source, contact._id y property._id. */
 export async function leadsUnicos(db: Db, comps: ObjectId[], desde: Date, hasta: Date, projection: Document = {}, historiaDias = 400): Promise<Document[]> {
     const props = (await db.collection('properties').find({ 'company._id': { $in: comps } }, { projection: { _id: 1 } }).toArray()).map((p) => p._id);
+    const demo = await agentesDemoDe(db);
     const vistos = new Set<string>();
     const out: Document[] = [];
     for await (const l of db.collection('leads').find(
         { $or: [{ 'company._id': { $in: comps } }, { 'property._id': { $in: props } }], createdAt: { $gte: new Date(desde.getTime() - historiaDias * DIA_MS), $lt: hasta } },
-        { projection: { ...projection, createdAt: 1, source: 1, 'contact._id': 1, 'property._id': 1 } }).sort({ createdAt: 1 })) {
-        if (!(l.createdAt instanceof Date) || esSpamLead(l)) continue;
+        { projection: { ...projection, createdAt: 1, source: 1, 'contact._id': 1, 'property._id': 1, 'agent._id': 1 } }).sort({ createdAt: 1 })) {
+        if (!(l.createdAt instanceof Date) || esSpamLead(l) || esLeadDemo(l, demo)) continue;
         const k = claveLead(l);
         if (vistos.has(k)) continue;
         vistos.add(k);
@@ -60,13 +76,14 @@ export async function leadsUnicos(db: Db, comps: ObjectId[], desde: Date, hasta:
  */
 export async function leadsUnicosHistYVentana(db: Db, comps: ObjectId[], desde: Date, hasta: Date, projection: Document = {}, historiaDias = 400): Promise<{ hist: Document[]; ventana: Document[] }> {
     const props = (await db.collection('properties').find({ 'company._id': { $in: comps } }, { projection: { _id: 1 } }).toArray()).map((p) => p._id);
+    const demo = await agentesDemoDe(db);
     const corte = desde.getTime() - historiaDias * DIA_MS;
     const ultima = new Map<string, number>();
     const hist: Document[] = [], ventana: Document[] = [];
     for await (const l of db.collection('leads').find(
         { $or: [{ 'company._id': { $in: comps } }, { 'property._id': { $in: props } }], createdAt: { $lt: hasta } },
-        { projection: { ...projection, createdAt: 1, source: 1, 'contact._id': 1, 'property._id': 1 } }).sort({ createdAt: 1 })) {
-        if (!(l.createdAt instanceof Date) || esSpamLead(l)) continue;
+        { projection: { ...projection, createdAt: 1, source: 1, 'contact._id': 1, 'property._id': 1, 'agent._id': 1 } }).sort({ createdAt: 1 })) {
+        if (!(l.createdAt instanceof Date) || esSpamLead(l) || esLeadDemo(l, demo)) continue;
         const k = claveLead(l), t = l.createdAt.getTime();
         const prev = ultima.get(k);
         if (prev === undefined) hist.push(l);
